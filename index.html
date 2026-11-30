@@ -7992,8 +7992,18 @@ async function libCaptureTime(file){
     var head=new Uint8Array(await file.slice(0,Math.min(file.size,1048576)).arrayBuffer());
     if(head[0]===0xFF&&head[1]===0xD8) return okT(libExifTime(head));
     var find=function(buf){ for(var i=0;i+12<buf.length;i++){ if(buf[i]===0x6D&&buf[i+1]===0x76&&buf[i+2]===0x68&&buf[i+3]===0x64){ var v=buf[i+4], dv=new DataView(buf.buffer,buf.byteOffset+i+8); var secs=v===1?Number(dv.getBigUint64(0)):dv.getUint32(0); return secs?(secs-2082844800)*1000:null; } } return null; };
+    // 30 Nov: iPhone videos picked through the photo picker are re-exported, so the movie header
+    // (mvhd) holds the EXPORT time, not when it was filmed. The real filming time is the
+    // com.apple.quicktime.creationdate value ("2026-11-21T18:29:27-0300"); prefer it when present.
+    var apple=function(buf){ var s=''; for(var i=0;i<buf.length;i+=8192) s+=String.fromCharCode.apply(null,buf.subarray(i,Math.min(buf.length,i+8192)));
+      if(s.indexOf('com.apple.quicktime.creationdate')<0) return null;
+      var m=/(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d):(\d\d)([+-])(\d\d):?(\d\d)/.exec(s); if(!m) return null;
+      var off=(m[7]==='-'?-1:1)*((+m[8])*60+(+m[9]));
+      return Date.UTC(+m[1],m[2]-1,+m[3],+m[4],+m[5],+m[6])-off*60000; };
+    var tail=file.size>1048576?new Uint8Array(await file.slice(Math.max(0,file.size-4194304)).arrayBuffer()):null;
+    var a=apple(head)||(tail&&apple(tail)); if(okT(a)) return a;
     var t=find(head);
-    if(t==null&&file.size>1048576){ var tail=new Uint8Array(await file.slice(Math.max(0,file.size-4194304)).arrayBuffer()); t=find(tail); }
+    if(t==null&&tail) t=find(tail);
     return okT(t);
   }catch(e){ return null; }
 }
@@ -8034,6 +8044,21 @@ async function libOrderSet(files){
   });
   return {files:info.map(function(x){return x.f;}), by:by};
 }
+// The sexting set this model uploaded in the last hour (her own uploads only), or null.
+async function muRecentSet(me){
+  try{
+    const since=new Date(Date.now()-3600e3).toISOString();
+    const r=await sb.from('content_library').select('id,tags,title,created_at,content_type').eq('model_id',me.id).eq('category','sexting')
+      .ilike('uploaded_by_email',STATE.profile?.email||'').gte('created_at',since).order('created_at',{ascending:false}).limit(1);
+    const last=r.data&&r.data[0]; const si=last&&libSetInfo(last); if(!si) return null;
+    const all=await sb.from('content_library').select('id,tags,title,created_at,content_type').eq('model_id',me.id).ilike('tags','%set:'+si.id+' %');
+    const rows=(all.data||[]).filter(function(x){ const k=libSetInfo(x); return k&&k.id===si.id; }); if(!rows.length) return null;
+    const mins=Math.max(1,Math.round((Date.now()-new Date(last.created_at))/60000));
+    const dm=/Sexting set (.+?) — clip/.exec(last.title||'');
+    return {id:si.id,rows:rows,ago:mins+' min ago',day:dm?dm[1]:new Date(last.created_at).toLocaleDateString(undefined,{day:'numeric',month:'short'})};
+  }catch(e){ return null; }
+}
+function muShotOf(tags){ const m=/shot:(\d+)/.exec(tags||''); return m?(+m[1])*1000:null; }
 async function muUploadCategory(cat){
   const me=myOwnModel(); if(!me) return; const c=LIB_CATEGORIES[cat]; if(!c) return;
   let vtag=null, files;
@@ -8053,9 +8078,36 @@ async function muUploadCategory(cat){
     muStatus('Putting your set in order…');
     const ord=await libOrderSet(files);
     orderNote=ord.by==='filmed'?'Ordered by when you filmed them.':ord.by==='number'?'Ordered by your camera roll order.':'Kept in the order you tapped them.';
-    const setId=Date.now().toString(36), day=new Date().toLocaleDateString(undefined,{day:'numeric',month:'short'}), total=files.length;
-    const pos=new Map(); ord.files.forEach(function(f,i){ pos.set(f,i+1); });
-    perFile=function(f){ const n=pos.get(f); return {title:'Sexting set '+day+' — clip '+n+' of '+total, tags:'want:'+total+' set:'+setId+' clip:'+n+'/'+total}; };
+    // 30 Nov: a set sent in several uploads (phones choke on picking 20+ big videos at once) used to
+    // become several sets. If she uploaded a set in the last hour, offer to add these to it.
+    const prev=await muRecentSet(me);
+    let join=false;
+    if(prev) join=confirm(moT(me,'You sent a sexting set '+prev.ago+' ('+prev.rows.length+' clips).\n\nOK = add these to that set\nCancel = start a new set',
+      'Enviaste un set de sexting '+prev.ago+' ('+prev.rows.length+' clips).\n\nAceptar = añadir estos a ese set\nCancelar = empezar un set nuevo'));
+    const shot=new Map(); for(const f of files){ shot.set(f,await libCaptureTime(f)); }
+    if(join){
+      // Old clips keep their order; the new ones go in by filming time when every clip has one,
+      // otherwise after the old ones. Every clip in the set is renumbered "n of total".
+      const items=prev.rows.map(function(r){ return {row:r,t:muShotOf(r.tags),img:/^image\//.test(r.content_type||''),old:libSetInfo(r).n}; })
+        .concat(ord.files.map(function(f,i){ return {f:f,t:shot.get(f),img:/^image\//.test(f.type||''),old:1e6+i}; }));
+      if(items.every(function(x){ return x.t!=null; })) items.sort(function(a,b){ return a.t-b.t||(a.img===b.img?a.old-b.old:(a.img?-1:1)); });
+      else items.sort(function(a,b){ return a.old-b.old; });
+      const total=items.length, setId=prev.id, day=prev.day, pos=new Map();
+      muStatus('Adding to your set…');
+      for(let i=0;i<items.length;i++){
+        const it=items[i];
+        if(it.f){ pos.set(it.f,i+1); continue; }
+        const r=it.row, tags=libTagsWithSet(r.tags,setId,i+1,total).replace(/\s*want:\d+/,'').trim();
+        await sb.from('content_library').update({title:'Sexting set '+day+' — clip '+(i+1)+' of '+total,tags:'want:'+total+' '+tags}).eq('id',r.id);
+        const li=(STATE.library||[]).find(function(x){ return x.id===r.id; }); if(li){ li.tags='want:'+total+' '+tags; li.title='Sexting set '+day+' — clip '+(i+1)+' of '+total; }
+      }
+      orderNote='Added to your set from '+prev.ago+' — '+total+' clips now.';
+      perFile=function(f){ const n=pos.get(f), t=shot.get(f); return {title:'Sexting set '+day+' — clip '+n+' of '+total, tags:'want:'+total+(t?' shot:'+Math.round(t/1000):'')+' set:'+setId+' clip:'+n+'/'+total}; };
+    } else {
+      const setId=Date.now().toString(36), day=new Date().toLocaleDateString(undefined,{day:'numeric',month:'short'}), total=files.length;
+      const pos=new Map(); ord.files.forEach(function(f,i){ pos.set(f,i+1); });
+      perFile=function(f){ const n=pos.get(f), t=shot.get(f); return {title:'Sexting set '+day+' — clip '+n+' of '+total, tags:'want:'+total+(t?' shot:'+Math.round(t/1000):'')+' set:'+setId+' clip:'+n+'/'+total}; };
+    }
   }
   const res=await libUploadFiles(files,{modelId:me.id,ownerType:'model',category:cat,strictHd:true,perFile:perFile,vertical:vtag,onStatus:function(l,s,p){ muStatus('<b>'+escapeHtml(l)+'</b> — '+s+(p&&p<1?' <span style="color:var(--accent2);">'+Math.round(p*100)+'%</span>':'')); }});
   const ok=res.filter(function(r){return r.item;}).length, bad=res.filter(function(r){return r.error||r.skipped;});
