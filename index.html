@@ -4679,6 +4679,9 @@ var LIB_CATEGORIES={
   // Nov: Teasing photos became OF wall (key stays 'teasing' so existing files and DB checks are untouched).
   teasing: {vault:'model',   label:'OF wall',            short:'Wall',    icon:'🧱', accept:'video/*,image/*', ofOnly:true, hint:'Photos and videos for the OnlyFans feed. Underwear / lingerie / teasing is fine', grad:'#a855f7,#6366f1'},
   explicit:{vault:'model',   label:'Explicit photos',    short:'Explicit',icon:'🔥', accept:'image/*',         ofOnly:true, hint:'Photos sold in DMs on OF', grad:'#e11d48,#be185d'},
+  // Dec 2026: OF stories — safe photos the chatters post as OnlyFans stories each day. OF-only, so the
+  // phones never take them (unlike the Content Factory's Story CTA bank, which is for IG link stickers).
+  of_stories:{vault:'model', label:'OF stories',         short:'OF story',icon:'📸', accept:'image/*',         ofOnly:true, hint:'Non-nude photos the chatters post as OnlyFans stories — one a day', grad:'#0ea5e9,#6366f1'},
   // ── 🏭 Content Factory Vault ── pipeline: Raw reels -> Ready to post (the phones post from here)
   // Non-nude photos live here too: they are the Photo reels card's input.
   photos:  {vault:'factory', label:'Non-nude photos',    short:'Photos',  icon:'📸', accept:'image/*',         hint:'Clean photos — the Content Factory turns these into Photo reels; also used for profiles, carousels, ads'},
@@ -7935,7 +7938,7 @@ async function renderModelUpload(){
 var ML_F={grp:'',when:'',shown:60};
 var ML_GROUPS=[['ppv','💎','PPV videos','Vídeos PPV'],['sexting','💬','Sexting sets','Sets de sexting'],['teasing','🧱','OF wall','Muro OF'],['explicit','🔥','Explicit photos','Fotos explícitas'],
   ['marketing','📣','Reels & socials','Reels y redes'],['photos','📸','Non-nude photos','Fotos sin desnudos'],['unsure','🤷','Unsure','No sé']];
-function mlGroupOf(i){ var k=i.category; if(k==='ppv'||k==='sexting'||k==='teasing'||k==='explicit'||k==='unsure') return k; if(k==='photos'||k==='stories') return 'photos'; return 'marketing'; }
+function mlGroupOf(i){ var k=i.category; if(k==='ppv'||k==='sexting'||k==='teasing'||k==='explicit'||k==='unsure') return k; if(k==='photos'||k==='stories'||k==='of_stories') return 'photos'; return 'marketing'; }
 function mlModel(){ return STATE.profile?.role==='model'?myOwnModel():(STATE.models||[]).find(function(m){ return m.id===STATE._mlModel; })||null; }
 function mlMine(m){
   if(!m) return [];
