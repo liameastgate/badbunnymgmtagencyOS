@@ -4687,10 +4687,11 @@ var LIB_CATEGORIES={
   stories: {vault:'factory', label:'Story CTA bank',     short:'Stories', icon:'📖', accept:'image/*',         hint:'Curated photos the phones post as link-sticker stories — only what you put here is used'},
   // Hector (John) only: his Spanish-speaking clips, kept out of the US-targeted reels. Nothing posts from here.
   spanish: {vault:'factory', label:'Spanish reels',      short:'Spanish', icon:'🇪🇸', accept:'video/*',         onlyModel:'cf292803-dbd1-45ce-a975-2d5eb2457fdc', hint:'Hector\'s clips where he speaks Spanish — kept apart from the US-targeted reels. The phones never post from here.'},
-  // Nov 2026: physical phones. Put reels in Phone download; a VA on the phone taps 📲 Download to this
-  // phone, the reels save to its camera roll, and each one moves itself to Archived once it's saved.
-  phone_dl:{vault:'factory', label:'Phone download',     short:'Phone DL',icon:'📲', accept:'video/*,image/*', hint:'Reels waiting for a physical phone to pick up — open this on the phone and tap 📲 Download to this phone. Each reel goes to Archived once it\'s saved.'},
-  archived:{vault:'factory', label:'Archived',           short:'Archived',icon:'🗄️', accept:'video/*,image/*', hint:'Reels a phone has already downloaded — kept here so nothing is picked up twice'},
+  // Dec 2026: Phone download is a VIEW, not a folder. It gathers Ready to post, Raw reels, Story CTA
+  // and Non-nude photos (PHONE_DL_CATS) so the physical phones download from one place; every file
+  // keeps its own category. A file a phone has saved gets a ⬇ Downloaded label (downloaded_at) instead
+  // of being moved. OF content (ofOnly) is never in here — that is always downloaded on a PC.
+  phone_dl:{vault:'factory', label:'Phone download',     short:'Phone DL',icon:'📲', accept:'video/*,image/*', virtual:true, hint:'Everything the physical phones download, in one place: Ready to post, Raw reels, Story CTA and Non-nude photos. Files stay in their own category; once a phone saves one it is labelled ⬇ Downloaded.'},
   sounds:  {vault:'factory', label:'Sounds',             short:'Sounds',  icon:'🎵', accept:'audio/*',         hint:'The model\'s sound bank — the Content Factory lays these under captioned clips'}
 };
 var LIB_VAULTS={
@@ -4706,7 +4707,7 @@ function libInVault(i,v){ if(LIB_CATEGORIES[i.category]&&LIB_CATEGORIES[i.catego
 // "Move to" options grouped by vault, for the card menu and the bulk bar.
 function libMoveOptions(prefix,skip,mid){
   return ['model','factory'].map(function(v){
-    return '<optgroup label="'+LIB_VAULTS[v].icon+' '+LIB_VAULTS[v].label+'">'+libVaultKeys(v,mid).filter(function(k){return k!==skip;}).map(function(k){ return '<option value="'+prefix+k+'">'+LIB_CATEGORIES[k].icon+' '+escapeHtml(LIB_CATEGORIES[k].label)+'</option>'; }).join('')+'</optgroup>';
+    return '<optgroup label="'+LIB_VAULTS[v].icon+' '+LIB_VAULTS[v].label+'">'+libVaultKeys(v,mid).filter(function(k){return k!==skip&&!libCatVirtual(k);}).map(function(k){ return '<option value="'+prefix+k+'">'+LIB_CATEGORIES[k].icon+' '+escapeHtml(LIB_CATEGORIES[k].label)+'</option>'; }).join('')+'</optgroup>';
   }).join('');
 }
 // The six cards a model sees on the Upload page, in order.
@@ -5182,7 +5183,17 @@ function libFmtSize(b){ return b?(b>1048576?(b/1048576).toFixed(1)+' MB':(b/1024
 function libFmtDur(s){ if(!s) return ''; s=Math.round(s); return Math.floor(s/60)+':'+String(s%60).padStart(2,'0'); }
 function libStateChip(it){ const s=LIB_STATES[it.state]||LIB_STATES.fresh; return '<span class="cscan" style="'+s.style+'" title="'+escapeHtml(s.help)+'">'+s.icon+' '+s.label+'</span>'; }
 // A file has one home category plus any number of extra ones (content_library.categories[]).
-function libInCat(i,k){ return i.category===k || ((i.categories||[]).indexOf(k)>=0); }
+function libInCat(i,k){
+  if(k==='phone_dl') return phoneDlEligible(i);
+  return i.category===k || ((i.categories||[]).indexOf(k)>=0);
+}
+// ── 📲 Phone download view (Dec 2026) ── which categories feed it, and the day it started: only files
+// uploaded from then on count as New (9 Dec 2026, 00:00 Bali / UTC+8). Older files sit under Older.
+var PHONE_DL_CATS=['social','raw','stories','photos'];
+var PHONE_DL_SINCE='2026-12-08T16:00:00Z';
+function phoneDlEligible(i){ return PHONE_DL_CATS.some(function(k){ return i.category===k||((i.categories||[]).indexOf(k)>=0); }); }
+function phoneDlTab(i){ return i.downloaded_at?'done':(String(i.created_at||'')>=PHONE_DL_SINCE||new Date(i.created_at)>=new Date(PHONE_DL_SINCE)?'new':'older'); }
+function libCatVirtual(k){ return !!(LIB_CATEGORIES[k]&&LIB_CATEGORIES[k].virtual); }
 function libCatChip(it){
   const c=LIB_CATEGORIES[it.category]; var h=c?'<span class="cscan cscan-grey">'+c.icon+' '+c.short+'</span>':'';
   (it.categories||[]).forEach(function(k){ var e=LIB_CATEGORIES[k]; if(e&&k!==it.category) h+='<span class="cscan cscan-grey" title="Also in '+escapeHtml(e.label)+'">+'+e.icon+' '+e.short+'</span>'; });
@@ -5264,8 +5275,13 @@ var DL_FAILED=(function(){ try{ return JSON.parse(localStorage.getItem('dl_faile
 function dlSaveMarks(){ try{ localStorage.setItem('dl_done',JSON.stringify(DL_DONE)); localStorage.setItem('dl_failed',JSON.stringify(DL_FAILED)); }catch(e){} }
 function dlMarkDone(id){ DL_DONE[id]=Date.now(); delete DL_FAILED[id]; dlSaveMarks(); dlChipPaint(id); if(PHONE_DL_PENDING[id]) phoneDlArchive([id]); }
 function dlMarkFailed(id,err){ DL_FAILED[id]=String(err||'').slice(0,80)||'failed'; dlSaveMarks(); dlChipPaint(id); }
-function dlChipPaint(id){ document.querySelectorAll('[data-dlchip="'+id+'"]').forEach(function(el){ var it=(STATE.library||[]).find(function(x){return x.id===id;}); if(it) el.outerHTML=libDlChip(it); }); }
+function dlChipPaint(id){ document.querySelectorAll('[data-dlchip="'+id+'"]').forEach(function(el){ var it=(STATE.library||[]).find(function(x){return x.id===id;}); if(it) el.outerHTML=libDlChipLocal(it); }); }
 function libDlChip(i){
+  var ph=(i.downloaded_at&&phoneDlEligible(i))?'<span class="cscan cscan-green" title="Saved on a phone'+(i.downloaded_by?' — '+escapeHtml(i.downloaded_by):'')+'">⬇ Downloaded · '+escapeHtml(phoneDlWho(i.downloaded_by))+' · '+fmtDate(i.downloaded_at)+'</span>':'';
+  return ph+libDlChipLocal(i);
+}
+function phoneDlWho(by){ var m=String(by||'').split(' · '); return m[m.length-1]||'phone'; }
+function libDlChipLocal(i){
   if(DL_FAILED[i.id]) return '<span class="cscan cscan-red" data-dlchip="'+i.id+'" title="Last download failed: '+escapeHtml(DL_FAILED[i.id])+'">⚠ Download failed</span>';
   return '<span class="cscan cscan-green" data-dlchip="'+i.id+'" title="Downloaded on this computer" style="'+(DL_DONE[i.id]?'':'display:none;')+'">⬇ Saved</span>';
 }
@@ -5454,40 +5470,54 @@ async function libFetchRetry(it,state,onBytes,onRetry,fileName){
     }
   }
 }
-// ── 📲 Phone download (Nov 2026) ─────────────────────────────────────────────
-// On a physical phone, open the Library on Phone download and tap the button. The reels are
-// claimed for this phone first (phone_dl_claim: two phones tapping at once never get the same
-// reel; a claim lapses after 30 min if the save never finishes), then saved to the camera roll
-// (iPhone: share sheet "Save N Videos"; Android: normal downloads). Each reel that saved is moved
-// to 🗄️ Archived by phone_dl_done — anything cancelled or failed stays in Phone download.
+// ── 📲 Phone download (Dec 2026) ─────────────────────────────────────────────
+// Phone download is a view over Ready to post + Raw reels + Story CTA + Non-nude photos (PHONE_DL_CATS).
+// Tabs: 🆕 New (not downloaded, uploaded since PHONE_DL_SINCE) · 🗂 Older (not downloaded, from before)
+// · ✅ Downloaded. On the phone, tap Download: the files in the current tab/type are claimed for this
+// phone first (phone_dl_claim — two phones tapping at once never get the same file; a claim lapses
+// after 30 min if the save never finishes), saved to the camera roll (iPhone: share sheet; Android:
+// normal downloads), and only the ones that actually saved are stamped downloaded by phone_dl_done.
+// Nothing moves category. OF content never appears here — that is always downloaded on a PC.
 var PHONE_DL_PENDING={}, PHONE_DL_N=(function(){ try{ return localStorage.getItem('phone_dl_n')||'10'; }catch(e){ return '10'; } })();
 function phoneDlDevice(){ var ua=navigator.userAgent, d=/iPhone/.test(ua)?'iPhone':/iPad/.test(ua)?'iPad':/Android/.test(ua)?'Android':'Computer'; return (STATE.profile?.email||'?')+' · '+d; }
-function phoneDlWaiting(list){ var now=Date.now(); return list.filter(function(i){ return i.category==='phone_dl'; }).length; }
+function phoneDlWaiting(list,tab){ tab=tab||LIB_F.pdl||'new'; return list.filter(function(i){ return phoneDlEligible(i)&&phoneDlTab(i)===tab&&(!LIB_F.pdlType||libInCat(i,LIB_F.pdlType)); }).length; }
 function phoneDlBar(mine){
-  var n=phoneDlWaiting(mine);
-  return '<span style="display:inline-flex;gap:6px;align-items:center;background:rgba(30,79,255,.12);border:1px solid rgba(30,79,255,.4);border-radius:10px;padding:4px 6px 4px 10px;">'
-    +'<b style="font-size:12.5px;">'+n+' waiting</b>'
-    +'<select onchange="PHONE_DL_N=this.value;try{localStorage.setItem(\'phone_dl_n\',this.value);}catch(e){}" style="padding:4px 6px;">'+['5','10','20','50'].map(function(v){ return '<option value="'+v+'"'+(PHONE_DL_N===v?' selected':'')+'>'+v+'</option>'; }).join('')+'</select>'
-    +'<button class="btn btn-sm btn-primary" '+(n?'':'disabled ')+'onclick="phoneDlStart()">📲 Download to this phone</button></span>';
+  var tab=LIB_F.pdl||'new', elig=mine.filter(phoneDlEligible);
+  var chip=function(on,label,click){ return '<button onclick="'+click+'" style="border:1px solid '+(on?'var(--accent)':'var(--border)')+';background:'+(on?'rgba(30,79,255,.14)':'var(--surface2)')+';color:'+(on?'#fff':'var(--text2)')+';border-radius:9px;padding:6px 11px;font-size:12px;font-weight:700;cursor:pointer;">'+label+'</button>'; };
+  var cnt=function(t){ return elig.filter(function(i){ return phoneDlTab(i)===t&&(!LIB_F.pdlType||libInCat(i,LIB_F.pdlType)); }).length; };
+  var tabs=[['new','🆕 New'],['older','🗂 Older'],['done','✅ Downloaded']].map(function(t){ return chip(tab===t[0],t[1]+' <span style="opacity:.7">'+cnt(t[0])+'</span>','LIB_F.pdl=\''+t[0]+'\';renderLibraryList()'); }).join('');
+  var types=chip(!LIB_F.pdlType,'All types','LIB_F.pdlType=\'\';renderLibraryList()')+PHONE_DL_CATS.map(function(k){ var c=LIB_CATEGORIES[k]; return chip(LIB_F.pdlType===k,c.icon+' '+c.short,'LIB_F.pdlType=\''+k+'\';renderLibraryList()'); }).join('');
+  var n=tab==='done'?0:cnt(tab);
+  return '<div style="flex-basis:100%;display:flex;flex-direction:column;gap:8px;background:rgba(30,79,255,.08);border:1px solid rgba(30,79,255,.35);border-radius:12px;padding:10px;">'
+    +'<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">'+tabs+'</div>'
+    +'<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">'+types+'</div>'
+    +(tab==='done'?'<div style="font-size:12px;color:var(--text2);">Already saved on a phone. Re-save one from its Actions menu (📲 Save to Photos) if a phone lost it.</div>'
+      :'<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;"><b style="font-size:12.5px;">'+n+' to download</b>'
+      +'<select onchange="PHONE_DL_N=this.value;try{localStorage.setItem(\'phone_dl_n\',this.value);}catch(e){}" style="padding:4px 6px;width:auto;flex:0 0 auto;">'+['5','10','20','50'].map(function(v){ return '<option value="'+v+'"'+(PHONE_DL_N===v?' selected':'')+'>'+v+' at a time</option>'; }).join('')+'</select>'
+      +'<button class="btn btn-sm btn-primary" '+(n?'':'disabled ')+'onclick="phoneDlStart()">📲 Download to this phone</button></div>')
+    +'</div>';
 }
 async function phoneDlStart(){
   var mid=LIB_F.model; if(!mid||mid==='agency') return;
-  var r=await sb.rpc('phone_dl_claim',{p_model:mid,p_n:parseInt(PHONE_DL_N,10)||10,p_device:phoneDlDevice()});
-  if(r.error){ alert('Could not reserve reels: '+r.error.message); return; }
+  var tab=LIB_F.pdl||'new'; if(tab==='done') return;
+  var r=await sb.rpc('phone_dl_claim',{p_model:mid,p_n:parseInt(PHONE_DL_N,10)||10,p_device:phoneDlDevice(),
+    p_cats:LIB_F.pdlType?[LIB_F.pdlType]:PHONE_DL_CATS, p_since:tab==='new'?PHONE_DL_SINCE:null, p_before:tab==='older'?PHONE_DL_SINCE:null});
+  if(r.error){ alert('Could not reserve files: '+r.error.message); return; }
   var ids=(r.data||[]).map(function(x){ return x.id||x; });
-  if(!ids.length){ alert('Nothing to download — every reel in Phone download is already being saved on another phone.'); return; }
+  if(!ids.length){ alert('Nothing to download — everything here is already downloaded or being saved on another phone.'); return; }
   var items=(STATE.library||[]).filter(function(i){ return ids.indexOf(i.id)>=0; });
   items.forEach(function(i){ PHONE_DL_PENDING[i.id]=1; });
   if(libIsIOS()) libSaveToPhotos(items,{onSaved:phoneDlArchive}); else dlEnqueue(items);
 }
 // Called with the ids that saved: iPhone after the share sheet's Save, other devices from dlMarkDone.
+// (Name kept from Nov: it no longer archives — it stamps the files ⬇ Downloaded and leaves them where they are.)
 async function phoneDlArchive(ids){
   ids=(ids||[]).filter(function(id){ return PHONE_DL_PENDING[id]; }); if(!ids.length) return;
   ids.forEach(function(id){ delete PHONE_DL_PENDING[id]; });
   var r=await sb.rpc('phone_dl_done',{p_ids:ids,p_device:phoneDlDevice()});
   if(r.error){ console.warn('phone_dl_done',r.error); ids.forEach(function(id){ PHONE_DL_PENDING[id]=1; }); return; }
   var now=new Date().toISOString();
-  (STATE.library||[]).forEach(function(i){ if(ids.indexOf(i.id)>=0){ i.category='archived'; i.categories=(i.categories||[]).filter(function(k){ return k!=='phone_dl'; }); i.downloaded_at=now; i.downloaded_by=phoneDlDevice(); } });
+  (STATE.library||[]).forEach(function(i){ if(ids.indexOf(i.id)>=0){ i.downloaded_at=now; i.downloaded_by=phoneDlDevice(); i.phone_claimed_at=null; i.phone_claimed_by=null; } });
   clearTimeout(phoneDlArchive.t); phoneDlArchive.t=setTimeout(function(){ if(document.getElementById('cl-list')) renderLibraryList(); },800);
 }
 function libFetchBatch(batch,state,onProgress){
@@ -5911,6 +5941,11 @@ function libFiltered(){
   if(LIB_F.factory) items=items.filter(function(i){ return !!i.render_job_id; });   // 🎬 finished reels the factory made
   if(LIB_F.vertical) items=items.filter(function(i){ return LIB_F.vertical==='__none' ? !i.vertical : i.vertical===LIB_F.vertical; });
   if(LIB_F.category==='sexting') items=items.slice().sort(libSetSort);
+  if(LIB_F.category==='phone_dl'){
+    var pt=LIB_F.pdl||'new';
+    items=items.filter(function(i){ return phoneDlTab(i)===pt&&(!LIB_F.pdlType||libInCat(i,LIB_F.pdlType)); });
+    if(pt==='done') items=items.slice().sort(function(a,b){ return String(b.downloaded_at).localeCompare(String(a.downloaded_at)); });
+  }
   if(LIB_F.lang) items=items.filter(function(i){ return libLangOf(i)===LIB_F.lang; });
   var q=(LIB_F.q||'').toLowerCase().trim();
   if(q) items=items.filter(function(i){
@@ -6035,9 +6070,9 @@ function renderLibraryList(){
         var cats=['model','factory'].map(function(v){
           return '<div style="font-size:10px;font-weight:800;letter-spacing:1.4px;text-transform:uppercase;color:var(--text2);margin:8px 0 2px;">'+LIB_VAULTS[v].icon+' '+LIB_VAULTS[v].label+'</div>'
             +libVaultKeys(v,key).map(function(c){
-              var n=mine.filter(function(i){return libInCat(i,c);}).length;
+              var n=c==='phone_dl'?mine.filter(function(i){return phoneDlEligible(i)&&phoneDlTab(i)==='new';}).length:mine.filter(function(i){return libInCat(i,c);}).length;
               var hot=(libIsToSort(c)&&n);
-              return '<div style="display:flex;justify-content:space-between;font-size:12px;padding:3px 0;color:'+(hot?'#e6b428':n?'var(--text)':'var(--text2)')+';"><span>'+LIB_CATEGORIES[c].icon+' '+LIB_CATEGORIES[c].label+'</span><b>'+(hot?n+' to sort':n)+'</b></div>';
+              return '<div style="display:flex;justify-content:space-between;font-size:12px;padding:3px 0;color:'+(hot?'#e6b428':n?'var(--text)':'var(--text2)')+';"><span>'+LIB_CATEGORIES[c].icon+' '+LIB_CATEGORIES[c].label+'</span><b>'+(hot?n+' to sort':c==='phone_dl'?n+' new':n)+'</b></div>';
             }).join('');
         }).join('');
         var unfiled=mine.filter(function(i){return !i.category;}).length;
@@ -6065,7 +6100,8 @@ function renderLibraryList(){
   // ── Level 2: inside one model ───────────────────────────────────────────
   var mine=all.filter(function(i){ return LIB_F.model==='agency' ? !i.model_id : i.model_id===LIB_F.model; });
   var catTab=function(val,label,icon){
-    var n=(val==='none'?mine.filter(function(i){return !i.category||!LIB_CATEGORIES[i.category];}):val?mine.filter(function(i){return libInCat(i,val);}):mine.filter(function(i){return libInVault(i,LIB_F.vault)&&!libSoundOnly(i);})).length;
+    var n=(val==='none'?mine.filter(function(i){return !i.category||!LIB_CATEGORIES[i.category];}):val==='phone_dl'?mine.filter(function(i){return phoneDlEligible(i)&&phoneDlTab(i)==='new';}):val?mine.filter(function(i){return libInCat(i,val);}):mine.filter(function(i){return libInVault(i,LIB_F.vault)&&!libSoundOnly(i);})).length;
+    if(val==='phone_dl') label+=' · new';
     var on=LIB_F.category===val;
     return '<button onclick="LIB_F.category=\''+val+'\';renderLibraryList()" style="border:1px solid '+(on?'var(--accent)':'var(--border)')+';background:'+(on?'rgba(30,79,255,.14)':'var(--surface2)')+';color:'+(on?'#fff':'var(--text2)')+';border-radius:9px;padding:7px 13px;font-size:12.5px;font-weight:700;cursor:pointer;">'+(icon?icon+' ':'')+label+' <span style="opacity:.7;">'+n+'</span></button>';
   };
@@ -7461,7 +7497,7 @@ function libCardActionOptions(i){
   if(libIsVideo(i)) h+='<option value="caption">📝 '+(i.caption?'Change':'Add')+' on-screen caption…</option>';
   h+='</optgroup>'+libMoveOptions('cat:',i.category,i.model_id).replace(/<optgroup label="/g,'<optgroup label="Move to → ')+'<optgroup label="Also in → (tick / untick)">';
   var extra=i.categories||[];
-  Object.keys(LIB_CATEGORIES).forEach(function(k){ if(k===i.category||k==='nsfw'||!libCatFor(k,i.model_id)) return; var on=extra.indexOf(k)>=0; h+='<option value="also:'+k+'">'+(on?'☑':'☐')+' '+LIB_CATEGORIES[k].icon+' '+escapeHtml(LIB_CATEGORIES[k].label)+'</option>'; });
+  Object.keys(LIB_CATEGORIES).forEach(function(k){ if(k===i.category||k==='nsfw'||libCatVirtual(k)||!libCatFor(k,i.model_id)) return; var on=extra.indexOf(k)>=0; h+='<option value="also:'+k+'">'+(on?'☑':'☐')+' '+LIB_CATEGORIES[k].icon+' '+escapeHtml(LIB_CATEGORIES[k].label)+'</option>'; });
   h+='</optgroup><optgroup label="State">';
   if(st==='needs_review') h+='<option value="state:fresh">✓ Clear review → Fresh</option>';
   if(st==='retired') h+='<option value="state:fresh">↩ Back to Fresh</option>'; else h+='<option value="state:retired">💤 Retire</option>';
@@ -7798,7 +7834,7 @@ function libOpenUpload(){
     sel.value=(LIB_F.model||'');
   }
   var c=document.getElementById('cl-up-cat');
-  if(c) c.value=(LIB_F.category&&LIB_F.category!=='none')?LIB_F.category:'inbox';
+  if(c) c.value=(LIB_F.category&&LIB_F.category!=='none')?(libCatVirtual(LIB_F.category)?(LIB_F.pdlType||'social'):LIB_F.category):'inbox';
   var a=document.getElementById('cl-up-alert'); if(a) a.textContent='';
   var vs=document.getElementById('cl-up-vert');
   if(vs) vs.innerHTML='<option value="">No tag</option>'+vertList('').map(function(v){return '<option value="'+v.key+'">🏷 '+escapeHtml(v.label)+'</option>';}).join('');
