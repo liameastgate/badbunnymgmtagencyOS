@@ -5253,7 +5253,7 @@ function dlPanel(html,state){
 function dlRender(cur,got,total,speed){
   var multi=DL.total>1, pct=total?Math.min(100,Math.round(got/total*100)):0, fn=Math.max(1,DL.n);
   dlPanel(dlDupesHtml()+'<div style="display:flex;align-items:center;gap:8px;margin-bottom:6px;">'
-      +'<b style="flex:1;">⬇ '+(multi?'File '+fn+' of '+DL.total:'Downloading')+'</b>'
+      +'<b style="flex:1;">⬇ '+(multi?'File '+fn+' of '+DL.total:'Downloading')+(DL.useDir&&DL.dir?' <span style="font-weight:400;color:var(--text2,#9aa0bd);">→ 📁 '+escapeHtml(DL.dir.name)+'</span>':'')+'</b>'
       +'<button onclick="dlCancel()" title="Cancel" style="border:1px solid var(--border,#2a2f45);background:transparent;color:inherit;border-radius:8px;padding:2px 9px;cursor:pointer;">✕</button></div>'
     +(multi?'<div style="height:4px;background:rgba(255,255,255,.08);border-radius:3px;overflow:hidden;margin-bottom:8px;"><i style="display:block;height:100%;width:'+Math.max(0,Math.min(100,Math.round((fn-1+(total?got/total:0))/DL.total*100)))+'%;background:#4ade80;"></i></div>':'')
     +'<div style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--text2,#9aa0bd);margin-bottom:5px;">'+escapeHtml(cur)+'</div>'
@@ -5322,6 +5322,7 @@ async function dlOne(it){
   delete DL.urls[it.id];
   dlSignAhead(DL.q[0]);                                   // sign the next one while this downloads
   var blob=await dlFetchAll(it,name,url);
+  if(DL.useDir&&DL.dir){ await dlWriteToFolder(DL.dir,name,blob); dlMarkDone(it.id); return 'saved'; }
   var href=URL.createObjectURL(blob), a=document.createElement('a'); a.href=href; a.download=name;
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(function(){ URL.revokeObjectURL(href); },120000);
@@ -5339,7 +5340,9 @@ async function dlRun(){
   DL.running=false; DL.ctl=null;
   var fails=DL.fail.slice(), ok=DL.ok, total=DL.total, cancelled=DL.cancelled, left=DL.q.slice();
   DL.lastFail=fails.map(function(f){ return f.it; });
-  var head=cancelled?'✕ Cancelled — '+ok+' of '+total+' saved':(fails.length?'⚠ Saved '+ok+' of '+total+' — '+fails.length+' failed':'✓ Saved '+(total>1?'all '+total+' files':'')+' to Downloads');
+  var usedDir=DL.useDir&&DL.dir; DL.useDir=false;
+  var where=usedDir?'the 📁 '+escapeHtml(DL.dir.name)+' folder':'Downloads';
+  var head=cancelled?'✕ Cancelled — '+ok+' of '+total+' saved':(fails.length?'⚠ Saved '+ok+' of '+total+' — '+fails.length+' failed':'✓ Saved '+(total>1?'all '+total+' files':'')+' to '+where);
   var body='';
   if(fails.length){
     body='<div style="max-height:150px;overflow-y:auto;margin:8px 0;font-size:12px;border:1px solid var(--border,#2a2f45);border-radius:8px;padding:6px 8px;">'
@@ -5351,7 +5354,7 @@ async function dlRun(){
   }
   var dupesHtml=dlDupesHtml(), hadDupes=(DL.dupes||[]).length;
   dlPanel(dupesHtml+'<div style="display:flex;align-items:center;gap:8px;"><b style="flex:1;color:'+(fails.length||cancelled?'#fbbf24':'#4ade80')+';">'+head+'</b><button onclick="dlPanel()" style="border:1px solid var(--border,#2a2f45);background:transparent;color:inherit;border-radius:8px;padding:2px 9px;cursor:pointer;">✕</button></div>'
-    +body+(total>1&&!fails.length&&!cancelled?'<div style="font-size:11.5px;color:var(--text2,#9aa0bd);margin-top:4px;">Missing some in your Downloads? Chrome may have blocked them — click Allow on its "multiple downloads" prompt, then use <b>⬇ Not downloaded yet</b>.</div>':''),'done');
+    +body+(total>1&&!fails.length&&!cancelled?(usedDir?'<div style="font-size:11.5px;color:var(--text2,#9aa0bd);margin-top:4px;">Next downloads go to the same folder. <a href="#" onclick="dlChangeFolder();return false;" style="color:var(--accent2,#8ea2ff);">Change folder</a></div>':'<div style="font-size:11.5px;color:var(--text2,#9aa0bd);margin-top:4px;">Missing some in your Downloads? Chrome may have blocked them — click Allow on its "multiple downloads" prompt, then use <b>⬇ Not downloaded yet</b>.</div>'):''),'done');
   DL.total=0; DL.n=0; DL.ok=0; DL.fail=[]; DL.urls={};
   if(!fails.length&&!cancelled&&total===1&&!hadDupes) setTimeout(function(){ var p=document.getElementById('dl-panel'); if(p&&p.dataset.state==='done') dlPanel(); },5000);
   if(typeof renderLibraryList==='function'&&document.getElementById('cl-list')&&!LF) renderLibraryList();
@@ -5395,10 +5398,36 @@ async function downloadLibraryItem(id){
   dlEnqueue([it]);
 }
 // Download the selected files (or everything shown) one after another through the same panel.
-async function libDownloadMany(list){
+// 10 Dec: no more one-prompt-per-file.
+//  - Computer (Chrome / Edge): you pick a folder ONCE and every file is written straight into it.
+//    The folder is remembered until the page is reloaded (the panel shows it, with a Change link).
+//    Browsers without folder access (Safari, Firefox) still use normal downloads.
+//  - iPhone: Download goes through the share sheet ("Save N to Photos"), one tap per batch,
+//    instead of Safari asking about every single file.
+async function libDownloadMany(list,opts){
+  opts=opts||{};
   if(!list.length){ alert('Nothing to download here.'); return; }
+  if(libIsIOS()){ var media=list.filter(function(i){ return /^(image|video)\//.test(libMimeOf(i)); });
+    if(media.length===list.length) return libSaveToPhotos(list,opts); }
+  if(list.length>1&&!libIsPhone()&&window.showDirectoryPicker&&!DL.running){
+    if(!DL.dir||opts.pickFolder){
+      try{ DL.dir=await window.showDirectoryPicker({id:'agencyos-dl',mode:'readwrite',startIn:'downloads'}); }
+      catch(e){ if(e&&e.name==='AbortError') return; DL.dir=null; }     // cancelled = nothing downloads; other errors fall back to normal downloads
+    }else{
+      try{ if(await DL.dir.queryPermission({mode:'readwrite'})!=='granted'&&await DL.dir.requestPermission({mode:'readwrite'})!=='granted') DL.dir=null; }catch(e){ DL.dir=null; }
+    }
+  }
+  if(DL.dir&&list.length>1&&!DL.running) DL.useDir=true;
   dlEnqueue(list);
 }
+// Write one file into the chosen folder. Never overwrites: "name (2).mp4" if it already exists.
+async function dlWriteToFolder(dir,name,blob){
+  var dot=name.lastIndexOf('.'), base=dot>0?name.slice(0,dot):name, ext=dot>0?name.slice(dot):'', fn=name;
+  for(var n=2;n<500;n++){ try{ await dir.getFileHandle(fn); fn=base+' ('+n+')'+ext; }catch(e){ break; } }
+  var fh=await dir.getFileHandle(fn,{create:true}), w=await fh.createWritable();
+  await w.write(blob); await w.close();
+}
+function dlChangeFolder(){ DL.dir=null; alert('Next time you download several files you\'ll be asked to pick a folder.'); }
 function libBulkDownload(){
   var L=STATE.library||[]; libDownloadMany(L.filter(function(i){ return LIB_SEL[i.id]; }));
 }
@@ -5414,7 +5443,7 @@ function libDownloadShown(){ libDownloadMany(libFiltered()); }
 // (iOS copies every shared file again, and the tab is at its most fragile then). Each file is
 // also built straight from the downloaded pieces (one copy instead of two), and batches are
 // capped at 150 MB.
-var LIB_PHOTOS_BATCH_BYTES=150*1048576, LIB_PHOTOS_BATCH_MAX=20, LIB_PHOTOS_PARALLEL=4;
+var LIB_PHOTOS_BATCH_BYTES=150*1048576, LIB_PHOTOS_BATCH_MAX=40, LIB_PHOTOS_PARALLEL=4;
 function libIsIOS(){ return /iP(hone|ad|od)/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1); }
 function libIsPhone(){ return libIsIOS()||/Android/i.test(navigator.userAgent); }
 function libMimeOf(it){
