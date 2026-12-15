@@ -4600,6 +4600,9 @@ function libFocusQueue(){ return libFiltered().filter(function(i){ return !libIs
 // was one of its extra "Also in" folders (that was the bug: the main folder changed but the
 // file still showed in the old one through its extras). Any other extras are kept.
 function libMovePatch(it,cat,from){
+  // 15 Dec: Phone download is a view, never a folder. Anything sent there lands in Raw reels (videos)
+  // or Non-nude photos (photos), which is where the phones and the Content Factory pick it up.
+  if(libCatVirtual(cat)) cat=/^image\//.test(it.content_type||'')?'photos':'raw';
   var ex=(it.categories||[]).filter(function(k){ return k!==cat && k!==it.category && k!==from && LIB_CATEGORIES[k]; });
   return {category:cat, categories:ex};
 }
@@ -6251,6 +6254,7 @@ function libFocusDests(it){
   Object.keys(LIB_CATEGORIES).forEach(function(k){
     var c=LIB_CATEGORIES[k]; if(k===it.category&&!(LF&&LF.multi&&!libIsToSort(k))) return;
     if(!libCatFor(k,it.model_id)) return;
+    if(libCatVirtual(k)) return;                        // Phone download is a view: sort videos into Raw reels instead
     if((c.accept||'').indexOf(kind+'/*')<0) return;   // only folders that take this kind of file
     out[c.vault].push(k);
   });
@@ -6285,7 +6289,7 @@ function libFocusPaint(){
     LF.pick=[it.category].concat(it.categories||[]).filter(function(k,ix,a){ return k&&!libIsToSort(k)&&LIB_CATEGORIES[k]&&a.indexOf(k)===ix; });
   }
   var btn=function(k){ n++; var c=LIB_CATEGORIES[k], on=LF.multi&&LF.pick.indexOf(k)>=0;
-    return '<button class="lf-dest'+(LF.multi?' lf-multi':'')+(on?' on':'')+'" data-key="'+n+'" onclick="'+(LF.multi?'libFocusPick':'libFocusMove')+'(\''+k+'\')">'+(LF.multi?'<i class="lf-tick">'+(on?'✓':'')+'</i>':'')+c.icon+' <span>'+escapeHtml(k==='sexting'?'Sexting · Set '+libFocusSetLabel(it).num:c.label)+(k==='sexting'?'<small>'+libFocusSetLabel(it).n+' clip'+(libFocusSetLabel(it).n===1?'':'s')+' in this set so far</small>':c.ofOnly?'<small>OnlyFans only</small>':k==='social'?'<small>Phones post these as they are</small>':k==='raw'?'<small>Factory adds caption + sound</small>':'')+'</span><kbd>'+n+'</kbd></button>'; };
+    return '<button class="lf-dest'+(LF.multi?' lf-multi':'')+(on?' on':'')+'" data-key="'+n+'" onclick="'+(LF.multi?'libFocusPick':'libFocusMove')+'(\''+k+'\')">'+(LF.multi?'<i class="lf-tick">'+(on?'✓':'')+'</i>':'')+c.icon+' <span>'+escapeHtml(k==='sexting'?'Sexting · Set '+libFocusSetLabel(it).num:c.label)+(k==='sexting'?'<small>'+libFocusSetLabel(it).n+' clip'+(libFocusSetLabel(it).n===1?'':'s')+' in this set so far</small>':c.ofOnly?'<small>OnlyFans only</small>':k==='social'?'<small>Phones post these as they are</small>':k==='raw'?'<small>Goes to Phone download · Factory adds caption + sound</small>':'')+'</span><kbd>'+n+'</kbd></button>'; };
   var col=function(v){ return d[v].length?'<div class="lf-col lf-'+v+'"><div class="lf-lab">'+LIB_VAULTS[v].icon+' '+(v==='model'?'Keep · ':'Post · ')+LIB_VAULTS[v].label+'</div>'+d[v].map(function(k){ return btn(k)+(k==='sexting'?'<button class="lf-newset" onclick="libFocusNewSet()">＋ Start a new set</button>':''); }).join('')+'</div>':'<div></div>'; };
   var left=col('model'), right=col('factory');
   var cur=LIB_CATEGORIES[it.category];
