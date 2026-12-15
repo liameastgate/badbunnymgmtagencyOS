@@ -5452,7 +5452,7 @@ function libDownloadShown(){ libDownloadMany(libFiltered()); }
 // (iOS copies every shared file again, and the tab is at its most fragile then). Each file is
 // also built straight from the downloaded pieces (one copy instead of two), and batches are
 // capped at 150 MB.
-var LIB_PHOTOS_BATCH_BYTES=1024*1048576, LIB_PHOTOS_BATCH_MAX=100, LIB_PHOTOS_PARALLEL=4;
+var LIB_PHOTOS_BATCH_BYTES=300*1048576, LIB_PHOTOS_BATCH_MAX=60, LIB_PHOTOS_PARALLEL=4;
 function libIsIOS(){ return /iP(hone|ad|od)/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1); }
 function libIsPhone(){ return libIsIOS()||/Android/i.test(navigator.userAgent); }
 function libMimeOf(it){
@@ -5484,7 +5484,7 @@ var SC_NAME='AgencyOS Save';
 // Acts on the ticked files if any are ticked, otherwise on everything shown.
 function libSaveLabel(){ return libIsIOS()?'📲 Save to Photos':'⬇ Download'; }
 // 15 Dec (later): the shortcut links didn't open on the phone, so iPhone is back on the share sheet, but
-// everything is prepared first and saved with ONE tap (batches only if a pick is over 1 GB / 100 files).
+// everything is prepared first and saved with ONE tap (1 GB crashed the iPhone XS, so a round is capped at 300 MB / 60 files; the next round prepares itself).
 // Whatever saves is stamped ⬇ Downloaded with this phone's name.
 function libSaveNow(list){ if(libIsIOS()){ libAskPhoneName(); return libSaveToPhotos(list,{onSaved:libMarkSaved}); } return libDownloadMany(list); }
 function libAskPhoneName(){ try{ if(!localStorage.getItem('phone_name')){ var nm=prompt('Name this phone (shown on the ⬇ tag), e.g. iPhone XS:','iPhone'); if(nm) localStorage.setItem('phone_name',nm.trim()); } }catch(e){} }
