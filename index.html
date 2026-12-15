@@ -5417,7 +5417,7 @@ async function libDownloadMany(list,opts){
   opts=opts||{};
   if(!list.length){ alert('Nothing to download here.'); return; }
   if(libIsIOS()){ var media=list.filter(function(i){ return /^(image|video)\//.test(libMimeOf(i)); });
-    if(media.length===list.length) return libShortcutStart(list); }
+    if(media.length===list.length){ libAskPhoneName(); return libSaveToPhotos(list,{onSaved:libMarkSaved}); } }
   if(list.length>1&&!libIsPhone()&&window.showDirectoryPicker&&!DL.running){
     if(!DL.dir||opts.pickFolder){
       try{ DL.dir=await window.showDirectoryPicker({id:'agencyos-dl',mode:'readwrite',startIn:'downloads'}); }
@@ -5452,7 +5452,7 @@ function libDownloadShown(){ libDownloadMany(libFiltered()); }
 // (iOS copies every shared file again, and the tab is at its most fragile then). Each file is
 // also built straight from the downloaded pieces (one copy instead of two), and batches are
 // capped at 150 MB.
-var LIB_PHOTOS_BATCH_BYTES=150*1048576, LIB_PHOTOS_BATCH_MAX=40, LIB_PHOTOS_PARALLEL=4;
+var LIB_PHOTOS_BATCH_BYTES=1024*1048576, LIB_PHOTOS_BATCH_MAX=100, LIB_PHOTOS_PARALLEL=4;
 function libIsIOS(){ return /iP(hone|ad|od)/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1); }
 function libIsPhone(){ return libIsIOS()||/Android/i.test(navigator.userAgent); }
 function libMimeOf(it){
@@ -5483,7 +5483,19 @@ var SC_NAME='AgencyOS Save';
 // 15 Dec: ONE save button everywhere. iPhone -> Photos via the shortcut; computer/Android -> Download.
 // Acts on the ticked files if any are ticked, otherwise on everything shown.
 function libSaveLabel(){ return libIsIOS()?'📲 Save to Photos':'⬇ Download'; }
-function libSaveNow(list){ if(libIsIOS()) return libShortcutStart(list); return libDownloadMany(list); }
+// 15 Dec (later): the shortcut links didn't open on the phone, so iPhone is back on the share sheet, but
+// everything is prepared first and saved with ONE tap (batches only if a pick is over 1 GB / 100 files).
+// Whatever saves is stamped ⬇ Downloaded with this phone's name.
+function libSaveNow(list){ if(libIsIOS()){ libAskPhoneName(); return libSaveToPhotos(list,{onSaved:libMarkSaved}); } return libDownloadMany(list); }
+function libAskPhoneName(){ try{ if(!localStorage.getItem('phone_name')){ var nm=prompt('Name this phone (shown on the ⬇ tag), e.g. iPhone XS:','iPhone'); if(nm) localStorage.setItem('phone_name',nm.trim()); } }catch(e){} }
+async function libMarkSaved(ids){
+  ids=(ids||[]).filter(Boolean); if(!ids.length) return;
+  ids.forEach(function(id){ delete PHONE_DL_PENDING[id]; });
+  var r=await sb.rpc('phone_dl_done',{p_ids:ids,p_device:phoneDlDevice()}); if(r.error){ console.warn('phone_dl_done',r.error); return; }
+  var now=new Date().toISOString(), dev=phoneDlDevice();
+  (STATE.library||[]).forEach(function(i){ if(ids.indexOf(i.id)>=0&&!i.downloaded_at){ i.downloaded_at=now; i.downloaded_by=dev; i.phone_claimed_at=null; i.phone_claimed_by=null; } });
+  clearTimeout(libMarkSaved.t); libMarkSaved.t=setTimeout(function(){ if(document.getElementById('cl-list')) renderLibraryList(); },800);
+}
 function libSaveMain(){ var L=STATE.library||[], sel=L.filter(function(i){ return LIB_SEL[i.id]; }); libSaveNow(sel.length?sel:libFiltered()); }
 async function libShortcutSign(it){
   for(var t=0;t<4;t++){
@@ -5548,8 +5560,6 @@ function libShortcutCheckReturn(){
     if(document.getElementById('cl-list')) renderLibraryList();
   };
 }
-document.addEventListener('visibilitychange',function(){ if(document.visibilityState==='visible') setTimeout(libShortcutCheckReturn,600); });
-window.addEventListener('pageshow',function(){ setTimeout(libShortcutCheckReturn,1500); });
 function libShortcutHelp(){
   scanShow('⚡ Set up the "'+SC_NAME+'" shortcut (once)','<ol style="padding-left:18px;line-height:1.7;font-size:13.5px;">'
     +'<li>Open the <b>Shortcuts</b> app → <b>＋</b> → name it exactly <b>'+SC_NAME+'</b>.</li>'
@@ -5632,7 +5642,7 @@ async function phoneDlStart(){
   if(!ids.length){ alert('Nothing to download — everything here is already downloaded or being saved on another phone.'); return; }
   var items=(STATE.library||[]).filter(function(i){ return ids.indexOf(i.id)>=0; });
   items.forEach(function(i){ PHONE_DL_PENDING[i.id]=1; });
-  if(libIsIOS()) libShortcutStart(items); else dlEnqueue(items);
+  if(libIsIOS()) libSaveToPhotos(items,{onSaved:libMarkSaved}); else dlEnqueue(items);
 }
 // Called with the ids that saved: iPhone after the share sheet's Save, other devices from dlMarkDone.
 // (Name kept from Nov: it no longer archives — it stamps the files ⬇ Downloaded and leaves them where they are.)
