@@ -5368,6 +5368,10 @@ function dlRetryFailed(){ var L=(DL.lastFail||[]).slice(); DL.lastFail=[]; if(L.
 function dlSelectFailed(){ LIB_SEL={}; (DL.lastFail||[]).forEach(function(i){ LIB_SEL[i.id]=true; }); renderLibraryList(); }
 function dlCopyFailed(){ var t=(DL.lastFail||[]).map(libDownloadName).join('\n'); try{ navigator.clipboard.writeText(t); }catch(e){} alert('Copied '+(DL.lastFail||[]).length+' file names.'); }
 // Select every file in the current view that hasn't been downloaded on this computer yet.
+// 15 Dec: "⬇ Not downloaded yet" is a filter: it hides everything already downloaded, on this computer
+// (DL_DONE) or on a phone (downloaded_at). Select all / Download all / Save all then act on what's left.
+function libIsDownloaded(i){ return !!(DL_DONE[i.id]||i.downloaded_at); }
+function dlToggleNotDownloaded(){ LIB_F.notdl=!LIB_F.notdl; LIB_SEL={}; renderLibraryList(); }
 function dlSelectNotDownloaded(){ LIB_SEL={}; var n=0; libFiltered().forEach(function(i){ if(!DL_DONE[i.id]&&!i.downloaded_at){ LIB_SEL[i.id]=true; n++; } }); renderLibraryList(); if(!n) alert('Everything shown here has been downloaded on this computer.'); }
 // Same clip sitting in both 🎞️ Raw reels and ✅ Ready to post (same model + same file size, or same
 // title and length). Shown in the download panel — never blocks the download.
@@ -5981,6 +5985,7 @@ function libFiltered(){
     if(pt==='done') items=items.slice().sort(function(a,b){ return String(b.downloaded_at).localeCompare(String(a.downloaded_at)); });
   }
   if(LIB_F.lang) items=items.filter(function(i){ return libLangOf(i)===LIB_F.lang; });
+  if(LIB_F.notdl) items=items.filter(function(i){ return !libIsDownloaded(i); });
   var q=(LIB_F.q||'').toLowerCase().trim();
   if(q) items=items.filter(function(i){
     var o=i.source_order_id?(STATE.contentOrders||[]).find(function(x){return x.id===i.source_order_id;}):null;
@@ -6179,7 +6184,7 @@ function renderLibraryList(){
     +(LIB_F.category==='phone_dl'?phoneDlBar(mine):'')
     +'<button class="btn btn-ghost btn-sm" onclick="libSelectAllShown()">☑ Select all shown</button>'
     +(libIsPhone()?'<button class="btn btn-ghost btn-sm" onclick="libSaveShownToPhotos()" title="Save every photo/video in the current view to this phone\'s photo album">📲 Save all shown to Photos</button>':'')
-    +'<button class="btn btn-ghost btn-sm" onclick="dlSelectNotDownloaded()" title="Tick every file shown here that hasn\'t been downloaded yet (on this computer or on a phone)">⬇ Not downloaded yet</button>'
+    +'<button class="btn btn-sm '+(LIB_F.notdl?'btn-primary':'btn-ghost')+'" onclick="dlToggleNotDownloaded()" title="Show only files that haven\'t been downloaded yet (on this computer or on a phone). Tap again to show everything.">⬇ Not downloaded yet'+(LIB_F.notdl?' ✓':'')+'</button>'
     +'<button class="btn btn-ghost btn-sm" onclick="libDownloadShown()" title="Download every file in the current view (model + category + filters)">⬇ Download all shown</button>'
     +'</div><div id="cl-upload-status" style="font-size:12px;color:var(--text2);margin-top:8px;display:none;"></div></div>';
 
