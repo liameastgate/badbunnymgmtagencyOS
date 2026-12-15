@@ -5368,7 +5368,7 @@ function dlRetryFailed(){ var L=(DL.lastFail||[]).slice(); DL.lastFail=[]; if(L.
 function dlSelectFailed(){ LIB_SEL={}; (DL.lastFail||[]).forEach(function(i){ LIB_SEL[i.id]=true; }); renderLibraryList(); }
 function dlCopyFailed(){ var t=(DL.lastFail||[]).map(libDownloadName).join('\n'); try{ navigator.clipboard.writeText(t); }catch(e){} alert('Copied '+(DL.lastFail||[]).length+' file names.'); }
 // Select every file in the current view that hasn't been downloaded on this computer yet.
-function dlSelectNotDownloaded(){ LIB_SEL={}; var n=0; libFiltered().forEach(function(i){ if(!DL_DONE[i.id]){ LIB_SEL[i.id]=true; n++; } }); renderLibraryList(); if(!n) alert('Everything shown here has been downloaded on this computer.'); }
+function dlSelectNotDownloaded(){ LIB_SEL={}; var n=0; libFiltered().forEach(function(i){ if(!DL_DONE[i.id]&&!i.downloaded_at){ LIB_SEL[i.id]=true; n++; } }); renderLibraryList(); if(!n) alert('Everything shown here has been downloaded on this computer.'); }
 // Same clip sitting in both 🎞️ Raw reels and ✅ Ready to post (same model + same file size, or same
 // title and length). Shown in the download panel — never blocks the download.
 function dlCrossDupes(list){
@@ -6179,7 +6179,7 @@ function renderLibraryList(){
     +(LIB_F.category==='phone_dl'?phoneDlBar(mine):'')
     +'<button class="btn btn-ghost btn-sm" onclick="libSelectAllShown()">☑ Select all shown</button>'
     +(libIsPhone()?'<button class="btn btn-ghost btn-sm" onclick="libSaveShownToPhotos()" title="Save every photo/video in the current view to this phone\'s photo album">📲 Save all shown to Photos</button>':'')
-    +'<button class="btn btn-ghost btn-sm" onclick="dlSelectNotDownloaded()" title="Tick every file shown here that hasn\'t been downloaded on this computer yet">⬇ Not downloaded yet</button>'
+    +'<button class="btn btn-ghost btn-sm" onclick="dlSelectNotDownloaded()" title="Tick every file shown here that hasn\'t been downloaded yet (on this computer or on a phone)">⬇ Not downloaded yet</button>'
     +'<button class="btn btn-ghost btn-sm" onclick="libDownloadShown()" title="Download every file in the current view (model + category + filters)">⬇ Download all shown</button>'
     +'</div><div id="cl-upload-status" style="font-size:12px;color:var(--text2);margin-top:8px;display:none;"></div></div>';
 
