@@ -5205,7 +5205,9 @@ function libCatChip(it){
 function libThumbInner(it){
   const inner=it.thumb_data?'<img src="'+it.thumb_data+'" loading="lazy" decoding="async" style="width:100%;height:100%;object-fit:cover;display:block;">':'<div style="width:100%;height:100%;display:flex;align-items:center;justify-content:center;font-size:22px;background:var(--surface2);">'+(libIsVideo(it)?'🎬':libIsAudio(it)?'🎵':'🖼')+'</div>';
   const play=libIsVideo(it)?'<div style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.18);font-size:18px;pointer-events:none;">▶</div>':'';
-  return inner+play;
+  // 15 Dec: saved on a phone -> green tag right on the video, so it shows in every folder and view.
+  const dl=it.downloaded_at?'<div title="Downloaded on '+escapeHtml(it.downloaded_by||'a phone')+' · '+fmtDate(it.downloaded_at)+'" style="position:absolute;left:4px;bottom:4px;background:#16a34a;color:#fff;font:700 10px/1 system-ui,sans-serif;padding:3px 6px;border-radius:6px;pointer-events:none;box-shadow:0 1px 4px rgba(0,0,0,.4);">⬇ '+escapeHtml(phoneDlWho(it.downloaded_by))+'</div>':'';
+  return inner+play+dl;
 }
 function libThumbHtml(it,size){
   const w=size||120, h=Math.round(w*0.62);
@@ -5280,7 +5282,7 @@ function dlMarkDone(id){ DL_DONE[id]=Date.now(); delete DL_FAILED[id]; dlSaveMar
 function dlMarkFailed(id,err){ DL_FAILED[id]=String(err||'').slice(0,80)||'failed'; dlSaveMarks(); dlChipPaint(id); }
 function dlChipPaint(id){ document.querySelectorAll('[data-dlchip="'+id+'"]').forEach(function(el){ var it=(STATE.library||[]).find(function(x){return x.id===id;}); if(it) el.outerHTML=libDlChipLocal(it); }); }
 function libDlChip(i){
-  var ph=(i.downloaded_at&&phoneDlEligible(i))?'<span class="cscan cscan-green" title="Saved on a phone'+(i.downloaded_by?' — '+escapeHtml(i.downloaded_by):'')+'">⬇ Downloaded · '+escapeHtml(phoneDlWho(i.downloaded_by))+' · '+fmtDate(i.downloaded_at)+'</span>':'';
+  var ph=i.downloaded_at?'<span class="cscan cscan-green" title="Saved on a phone'+(i.downloaded_by?' — '+escapeHtml(i.downloaded_by):'')+'">⬇ Downloaded · '+escapeHtml(phoneDlWho(i.downloaded_by))+' · '+fmtDate(i.downloaded_at)+'</span>':'';
   return ph+libDlChipLocal(i);
 }
 function phoneDlWho(by){ var m=String(by||'').split(' · '); return m[m.length-1]||'phone'; }
