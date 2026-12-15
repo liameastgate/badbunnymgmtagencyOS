@@ -5417,7 +5417,7 @@ async function libDownloadMany(list,opts){
   opts=opts||{};
   if(!list.length){ alert('Nothing to download here.'); return; }
   if(libIsIOS()){ var media=list.filter(function(i){ return /^(image|video)\//.test(libMimeOf(i)); });
-    if(media.length===list.length) return libSaveToPhotos(list,opts); }
+    if(media.length===list.length) return libShortcutStart(list); }
   if(list.length>1&&!libIsPhone()&&window.showDirectoryPicker&&!DL.running){
     if(!DL.dir||opts.pickFolder){
       try{ DL.dir=await window.showDirectoryPicker({id:'agencyos-dl',mode:'readwrite',startIn:'downloads'}); }
@@ -5480,8 +5480,11 @@ function libSaveShownToPhotos(){ libSaveToPhotos(libFiltered()); }
 // copies one link per file (signed for 24 h) to the clipboard, opens the "AgencyOS Save" shortcut,
 // and the shortcut saves every file to Photos by itself. Back in the app, one tap marks them downloaded.
 var SC_NAME='AgencyOS Save';
-function libShortcutShown(){ libShortcutStart(libFiltered()); }
-function libShortcutSelected(){ var L=STATE.library||[]; libShortcutStart(L.filter(function(i){ return LIB_SEL[i.id]; })); }
+// 15 Dec: ONE save button everywhere. iPhone -> Photos via the shortcut; computer/Android -> Download.
+// Acts on the ticked files if any are ticked, otherwise on everything shown.
+function libSaveLabel(){ return libIsIOS()?'📲 Save to Photos':'⬇ Download'; }
+function libSaveNow(list){ if(libIsIOS()) return libShortcutStart(list); return libDownloadMany(list); }
+function libSaveMain(){ var L=STATE.library||[], sel=L.filter(function(i){ return LIB_SEL[i.id]; }); libSaveNow(sel.length?sel:libFiltered()); }
 async function libShortcutSign(it){
   for(var t=0;t<4;t++){
     try{ var r=await sb.functions.invoke('r2-sign',{body:{key:it.r2_key,method:'GET',expires:86400}}); if(r.data&&r.data.url) return r.data.url; }catch(e){}
@@ -5498,7 +5501,7 @@ function libShortcutStart(list){
   var dp=document.getElementById('dl-panel'); if(dp&&dp.dataset.state!=='busy') dp.remove();
   ov=document.createElement('div'); ov.id='lib-photos-sheet';
   ov.style.cssText='position:fixed;left:0;right:0;bottom:0;z-index:10080;background:var(--surface,#11131c);border-top:1px solid var(--border,#2a2f45);padding:16px 16px calc(16px + env(safe-area-inset-bottom));box-shadow:0 -10px 30px rgba(0,0,0,.5);';
-  ov.innerHTML='<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;"><b style="font-size:14px;">⚡ Save '+list.length+' with Shortcut</b><button class="btn btn-sm btn-ghost" id="sc-close">✕</button></div>'
+  ov.innerHTML='<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;"><b style="font-size:14px;">📲 Save '+list.length+' to Photos</b><button class="btn btn-sm btn-ghost" id="sc-close">✕</button></div>'
     +'<div id="sc-msg" style="font-size:13px;color:var(--text2);margin-bottom:12px;">Getting links… 0 of '+list.length+'</div>'
     +'<a class="btn btn-primary" id="sc-go" style="display:block;width:100%;padding:14px;font-size:15px;text-align:center;opacity:.5;pointer-events:none;" href="shortcuts://run-shortcut?name='+encodeURIComponent(SC_NAME)+'">Preparing…</a>'
     +'<div style="font-size:11.5px;color:var(--text2);margin-top:10px;">First time? You need the "'+SC_NAME+'" shortcut on this phone — see <a href="#" id="sc-how" style="color:var(--accent2);">how to set it up</a>.</div>';
@@ -5616,7 +5619,7 @@ function phoneDlBar(mine){
     +(tab==='done'?'<div style="font-size:12px;color:var(--text2);">Already saved on a phone. Re-save one from its Actions menu (📲 Save to Photos) if a phone lost it.</div>'
       :'<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;"><b style="font-size:12.5px;">'+n+' to download</b>'
       +'<select onchange="PHONE_DL_N=this.value;try{localStorage.setItem(\'phone_dl_n\',this.value);}catch(e){}" style="padding:4px 6px;width:auto;flex:0 0 auto;">'+['5','10','20','50'].map(function(v){ return '<option value="'+v+'"'+(PHONE_DL_N===v?' selected':'')+'>'+v+' at a time</option>'; }).join('')+'</select>'
-      +'<button class="btn btn-sm btn-primary" '+(n?'':'disabled ')+'onclick="phoneDlStart()">📲 Download to this phone</button></div>')
+      +'<button class="btn btn-sm btn-primary" '+(n?'':'disabled ')+'onclick="phoneDlStart()">'+libSaveLabel()+'</button></div>')
     +'</div>';
 }
 async function phoneDlStart(){
@@ -5629,7 +5632,7 @@ async function phoneDlStart(){
   if(!ids.length){ alert('Nothing to download — everything here is already downloaded or being saved on another phone.'); return; }
   var items=(STATE.library||[]).filter(function(i){ return ids.indexOf(i.id)>=0; });
   items.forEach(function(i){ PHONE_DL_PENDING[i.id]=1; });
-  if(libIsIOS()) libSaveToPhotos(items,{onSaved:phoneDlArchive}); else dlEnqueue(items);
+  if(libIsIOS()) libShortcutStart(items); else dlEnqueue(items);
 }
 // Called with the ids that saved: iPhone after the share sheet's Save, other devices from dlMarkDone.
 // (Name kept from Nov: it no longer archives — it stamps the files ⬇ Downloaded and leaves them where they are.)
@@ -6149,9 +6152,7 @@ function libSelBarHtml(){
     +'<select class="btn btn-sm btn-primary" style="cursor:pointer;" onchange="libBulkMoveTo(this)"><option value="">📂 Move to…</option>'+libMoveOptions('','',libSelModel())+'</select>'
     +'<button class="btn btn-sm btn-ghost" onclick="libBulkMove(\'also\')" title="Add the selected files to a second category without moving them">➕ Also in…</button>'
     +((STATE.verticals||[]).length?'<select class="btn btn-sm btn-ghost" style="cursor:pointer;" onchange="libBulkTag(this)"><option value="">🏷 Tag as…</option>'+vertList('').map(function(v){return '<option value="'+v.key+'">'+escapeHtml(v.label)+'</option>';}).join('')+'<option value="__none">✕ Remove tag</option></select>':'')
-    +(libIsIOS()?'<button class="btn btn-sm btn-primary" onclick="libShortcutSelected()">⚡ Save (Shortcut)</button>':'')
-    +(libIsPhone()?'<button class="btn btn-sm '+(libIsIOS()?'btn-ghost':'btn-primary')+'" onclick="libBulkSaveToPhotos()">📲 Save to Photos</button>':'')
-    +'<button class="btn btn-sm '+(libIsPhone()?'btn-ghost':'btn-primary')+'" onclick="libBulkDownload()">⬇ Download</button>'
+    +'<button class="btn btn-sm btn-primary" onclick="libSaveMain()">'+libSaveLabel()+'</button>'
     +'<button class="btn btn-sm btn-ghost" onclick="libBulkMove(\'state\')">🔄 Set state</button>'
     +'<button class="btn btn-sm btn-danger" onclick="libBulkDelete()">✕ Delete</button>'
     +'<button class="btn btn-sm btn-ghost" style="margin-left:auto;" onclick="libClearSel()">Clear</button></div>':'';
@@ -6268,10 +6269,8 @@ function renderLibraryList(){
     +(LIB_F.model&&LIB_F.model!=='agency'?'<button class="btn btn-ghost btn-sm" onclick="mlOpenAs(LIB_F.model)" title="See the My content page exactly as this model sees it">👁 Model\'s view</button>':'')
     +(LIB_F.category==='phone_dl'?phoneDlBar(mine):'')
     +'<button class="btn btn-ghost btn-sm" onclick="libSelectAllShown()">☑ Select all shown</button>'
-    +(libIsIOS()?'<button class="btn btn-primary btn-sm" onclick="libShortcutShown()" title="Save every photo/video shown here to Photos in one go with the AgencyOS Save shortcut — no tap per batch">⚡ Save all shown (Shortcut)</button>':'')
-    +(libIsPhone()?'<button class="btn btn-ghost btn-sm" onclick="libSaveShownToPhotos()" title="Save every photo/video in the current view to this phone\'s photo album">📲 Save all shown to Photos</button>':'')
     +'<button class="btn btn-sm '+(LIB_F.notdl?'btn-primary':'btn-ghost')+'" onclick="dlToggleNotDownloaded()" title="Show only files that haven\'t been downloaded yet (on this computer or on a phone). Tap again to show everything.">⬇ Not downloaded yet'+(LIB_F.notdl?' ✓':'')+'</button>'
-    +'<button class="btn btn-ghost btn-sm" onclick="libDownloadShown()" title="Download every file in the current view (model + category + filters)">⬇ Download all shown</button>'
+    +'<button class="btn btn-primary btn-sm" onclick="libSaveMain()" title="Saves the ticked files — or, if none are ticked, everything shown here">'+libSaveLabel()+(libSelCount()?' ('+libSelCount()+')':'')+'</button>'
     +'</div><div id="cl-upload-status" style="font-size:12px;color:var(--text2);margin-top:8px;display:none;"></div></div>';
 
   var p=libPools(mine);
@@ -7617,7 +7616,7 @@ function libCardActionOptions(i){
   h+='<optgroup label="Do">';
   if(st!=='retired') h+='<option value="post">📌 Record posting</option>';
   if(libIsVideo(i)) h+='<option value="video">🎬 Edit video (cut, crop, text, sound)</option>';
-  h+='<option value="phone">📲 Save to Photos</option><option value="download">⬇ Download</option><option value="edit">✏ Edit title / tags</option>';
+  h+='<option value="download">'+libSaveLabel()+'</option><option value="edit">✏ Edit title / tags</option>';
   if(i.edit_spec&&i.edit_spec.trim&&i.edit_spec.trim.from_key) h+='<option value="untrim">↩ Undo '+(i.edit_spec.edit?'edit':'trim')+' (back to original)</option>';
   if((STATE.verticals||[]).length) h+='<option value="tag">🏷 Tag…</option>';
   if(libIsVideo(i)) h+='<option value="caption">📝 '+(i.caption?'Change':'Add')+' on-screen caption…</option>';
@@ -7636,7 +7635,7 @@ async function libCardAction(id,sel){
   if(!v) return;
   if(v==='post') return libOpenPost(id);
   if(v==='phone') return libSaveToPhone(id);
-  if(v==='download') return downloadLibraryItem(id);
+  if(v==='download'){ var it1=(STATE.library||[]).find(function(x){return x.id===id;}); return it1&&libSaveNow([it1]); }
   if(v==='edit') return editLibraryItem(id);
   if(v==='video') return vedOpen(id);
   if(v==='untrim'){ if(confirm('Put the original (unedited) clip back?')) libUndoTrim(id); return; }
