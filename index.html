@@ -5474,6 +5474,90 @@ function libPhotoBatches(list){
 function libSaveToPhone(id){ var it=(STATE.library||[]).find(function(x){return x.id===id;}); if(it) libSaveToPhotos([it]); }
 function libBulkSaveToPhotos(){ var L=STATE.library||[]; libSaveToPhotos(L.filter(function(i){ return LIB_SEL[i.id]; })); }
 function libSaveShownToPhotos(){ libSaveToPhotos(libFiltered()); }
+// ── ⚡ Save with Shortcut (iPhone, 15 Dec) ─────────────────────────────────────
+// Safari can only put files in Photos through the share sheet: a tap per batch, and batches are
+// capped at 150 MB so Safari doesn't run out of memory. An Apple Shortcut has neither limit. The app
+// copies one link per file (signed for 24 h) to the clipboard, opens the "AgencyOS Save" shortcut,
+// and the shortcut saves every file to Photos by itself. Back in the app, one tap marks them downloaded.
+var SC_NAME='AgencyOS Save';
+function libShortcutShown(){ libShortcutStart(libFiltered()); }
+function libShortcutSelected(){ var L=STATE.library||[]; libShortcutStart(L.filter(function(i){ return LIB_SEL[i.id]; })); }
+async function libShortcutSign(it){
+  for(var t=0;t<4;t++){
+    try{ var r=await sb.functions.invoke('r2-sign',{body:{key:it.r2_key,method:'GET',expires:86400}}); if(r.data&&r.data.url) return r.data.url; }catch(e){}
+    await new Promise(function(res){ setTimeout(res,500*(t+1)); });
+  }
+  throw new Error('could not sign '+(it.title||it.id));
+}
+function libShortcutStart(list){
+  list=(list||[]).filter(function(i){ return /^(image|video)\//.test(libMimeOf(i)) && (i.storage_bucket||'r2')==='r2'; });
+  if(!list.length){ alert('Nothing to save — only photos and videos can go in the photo album.'); return; }
+  try{ if(!localStorage.getItem('phone_name')){ var nm=prompt('Name this phone (shown on the ⬇ tag), e.g. iPhone XS:','iPhone'); if(nm) localStorage.setItem('phone_name',nm.trim()); } }catch(e){}
+  var ids=list.map(function(i){ return i.id; }), done=0;
+  var ov=document.getElementById('lib-photos-sheet'); if(ov) ov.remove();
+  var dp=document.getElementById('dl-panel'); if(dp&&dp.dataset.state!=='busy') dp.remove();
+  ov=document.createElement('div'); ov.id='lib-photos-sheet';
+  ov.style.cssText='position:fixed;left:0;right:0;bottom:0;z-index:10080;background:var(--surface,#11131c);border-top:1px solid var(--border,#2a2f45);padding:16px 16px calc(16px + env(safe-area-inset-bottom));box-shadow:0 -10px 30px rgba(0,0,0,.5);';
+  ov.innerHTML='<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;"><b style="font-size:14px;">⚡ Save '+list.length+' with Shortcut</b><button class="btn btn-sm btn-ghost" id="sc-close">✕</button></div>'
+    +'<div id="sc-msg" style="font-size:13px;color:var(--text2);margin-bottom:12px;">Getting links… 0 of '+list.length+'</div>'
+    +'<a class="btn btn-primary" id="sc-go" style="display:block;width:100%;padding:14px;font-size:15px;text-align:center;opacity:.5;pointer-events:none;" href="shortcuts://run-shortcut?name='+encodeURIComponent(SC_NAME)+'">Preparing…</a>'
+    +'<div style="font-size:11.5px;color:var(--text2);margin-top:10px;">First time? You need the "'+SC_NAME+'" shortcut on this phone — see <a href="#" id="sc-how" style="color:var(--accent2);">how to set it up</a>.</div>';
+  document.body.appendChild(ov);
+  var msg=ov.querySelector('#sc-msg'), go=ov.querySelector('#sc-go');
+  ov.querySelector('#sc-close').onclick=function(){ ov.remove(); };
+  ov.querySelector('#sc-how').onclick=function(e){ e.preventDefault(); libShortcutHelp(); };
+  // Sign every link (6 at a time), in screen order.
+  var urls=new Array(list.length), next=0, failed=[];
+  var textPromise=(async function(){
+    async function w(){ while(next<list.length){ var k=next++; try{ urls[k]=await libShortcutSign(list[k]); }catch(e){ failed.push(list[k].title||list[k].id); } done++; msg.textContent='Getting links… '+done+' of '+list.length; } }
+    var ws=[]; for(var j=0;j<Math.min(6,list.length);j++) ws.push(w()); await Promise.all(ws);
+    return urls.filter(Boolean).join('\n');
+  })();
+  textPromise.then(function(t){
+    var n=t?t.split('\n').length:0;
+    msg.innerHTML=n?'<b>'+n+' links ready.</b> Tap below — the shortcut saves them all to Photos on its own. Keep the phone unlocked until it finishes, then come back here.'+(failed.length?' ('+failed.length+' couldn\'t be linked)':''):'Could not get any links. Try again.';
+    if(!n) return;
+    go.style.opacity=1; go.style.pointerEvents='auto'; go.textContent='▶ Copy links & run shortcut';
+    go.onclick=function(){
+      // Copy inside the tap (Safari requires it), then let the link open Shortcuts.
+      try{ navigator.clipboard.writeText(t); }catch(e){}
+      try{ localStorage.setItem('sc_pending',JSON.stringify({ids:ids.filter(function(id,k){ return !!urls[k]; }),at:Date.now()})); }catch(e){}
+      setTimeout(function(){ ov.remove(); },800);
+    };
+  });
+}
+// Back from the shortcut: one tap stamps the files ⬇ Downloaded (on this phone).
+function libShortcutCheckReturn(){
+  var p=null; try{ p=JSON.parse(localStorage.getItem('sc_pending')||'null'); }catch(e){}
+  if(!p||!p.ids||!p.ids.length||document.getElementById('sc-back')) return;
+  var b=document.createElement('div'); b.id='sc-back';
+  b.style.cssText='position:fixed;left:12px;right:12px;bottom:calc(12px + env(safe-area-inset-bottom));z-index:10085;background:var(--surface,#11131c);border:1px solid #22c55e;border-radius:14px;padding:12px 14px;box-shadow:0 10px 30px rgba(0,0,0,.5);font-size:13px;';
+  b.innerHTML='<b>Did the shortcut save all '+p.ids.length+'?</b><div style="display:flex;gap:8px;margin-top:9px;"><button class="btn btn-primary" id="sc-yes" style="flex:1;">✓ Yes — mark downloaded</button><button class="btn btn-ghost" id="sc-no">Not yet</button><button class="btn btn-ghost" id="sc-drop" title="Forget this list">✕</button></div>';
+  document.body.appendChild(b);
+  b.querySelector('#sc-no').onclick=function(){ b.remove(); };
+  b.querySelector('#sc-drop').onclick=function(){ try{ localStorage.removeItem('sc_pending'); }catch(e){} b.remove(); };
+  b.querySelector('#sc-yes').onclick=async function(){
+    var r=await sb.rpc('phone_dl_done',{p_ids:p.ids,p_device:phoneDlDevice()});
+    if(r.error){ alert('Could not mark them: '+r.error.message); return; }
+    var now=new Date().toISOString(), dev=phoneDlDevice();
+    (STATE.library||[]).forEach(function(i){ if(p.ids.indexOf(i.id)>=0&&!i.downloaded_at){ i.downloaded_at=now; i.downloaded_by=dev; } });
+    try{ localStorage.removeItem('sc_pending'); }catch(e){} b.remove();
+    if(document.getElementById('cl-list')) renderLibraryList();
+  };
+}
+document.addEventListener('visibilitychange',function(){ if(document.visibilityState==='visible') setTimeout(libShortcutCheckReturn,600); });
+window.addEventListener('pageshow',function(){ setTimeout(libShortcutCheckReturn,1500); });
+function libShortcutHelp(){
+  scanShow('⚡ Set up the "'+SC_NAME+'" shortcut (once)','<ol style="padding-left:18px;line-height:1.7;font-size:13.5px;">'
+    +'<li>Open the <b>Shortcuts</b> app → <b>＋</b> → name it exactly <b>'+SC_NAME+'</b>.</li>'
+    +'<li>Add <b>Get Clipboard</b>.</li>'
+    +'<li>Add <b>Split Text</b> → by <b>New Lines</b>.</li>'
+    +'<li>Add <b>Repeat with Each</b> (item in Split Text).</li>'
+    +'<li>Inside the repeat, add <b>Get Contents of URL</b> (URL = Repeat Item).</li>'
+    +'<li>Inside the repeat, add <b>Save to Photo Album</b> (Recents).</li>'
+    +'<li>After End Repeat, add <b>Open URLs</b> → <code>https://badbunnymgmtagency-os.vercel.app/</code> so it comes back here when done.</li>'
+    +'<li>Run it once from the app and tap <b>Allow</b> on the permission prompts (Photos, internet). After that it just runs.</li></ol>');
+}
 // Fetch one batch, LIB_PHOTOS_PARALLEL at a time (per-file connection setup dominates on
 // patchy wifi, so parallel is much faster than one-by-one). onProgress(bytesDone, filesDone).
 // Keep trying one file until it arrives: fresh signed link each try, resumes where it stopped.
@@ -5517,7 +5601,7 @@ async function libFetchRetry(it,state,onBytes,onRetry,fileName){
 // normal downloads), and only the ones that actually saved are stamped downloaded by phone_dl_done.
 // Nothing moves category. OF content never appears here — that is always downloaded on a PC.
 var PHONE_DL_PENDING={}, PHONE_DL_N=(function(){ try{ return localStorage.getItem('phone_dl_n')||'10'; }catch(e){ return '10'; } })();
-function phoneDlDevice(){ var ua=navigator.userAgent, d=/iPhone/.test(ua)?'iPhone':/iPad/.test(ua)?'iPad':/Android/.test(ua)?'Android':'Computer'; return (STATE.profile?.email||'?')+' · '+d; }
+function phoneDlDevice(){ try{ var nm=localStorage.getItem('phone_name'); if(nm) return (STATE.profile?.email||'?')+' · '+nm; }catch(e){} var ua=navigator.userAgent, d=/iPhone/.test(ua)?'iPhone':/iPad/.test(ua)?'iPad':/Android/.test(ua)?'Android':'Computer'; return (STATE.profile?.email||'?')+' · '+d; }
 function phoneDlWaiting(list,tab){ tab=tab||LIB_F.pdl||'new'; return list.filter(function(i){ return phoneDlEligible(i)&&phoneDlTab(i)===tab&&(!LIB_F.pdlType||libInCat(i,LIB_F.pdlType)); }).length; }
 function phoneDlBar(mine){
   var tab=LIB_F.pdl||'new', elig=mine.filter(phoneDlEligible);
@@ -6065,7 +6149,8 @@ function libSelBarHtml(){
     +'<select class="btn btn-sm btn-primary" style="cursor:pointer;" onchange="libBulkMoveTo(this)"><option value="">📂 Move to…</option>'+libMoveOptions('','',libSelModel())+'</select>'
     +'<button class="btn btn-sm btn-ghost" onclick="libBulkMove(\'also\')" title="Add the selected files to a second category without moving them">➕ Also in…</button>'
     +((STATE.verticals||[]).length?'<select class="btn btn-sm btn-ghost" style="cursor:pointer;" onchange="libBulkTag(this)"><option value="">🏷 Tag as…</option>'+vertList('').map(function(v){return '<option value="'+v.key+'">'+escapeHtml(v.label)+'</option>';}).join('')+'<option value="__none">✕ Remove tag</option></select>':'')
-    +(libIsPhone()?'<button class="btn btn-sm btn-primary" onclick="libBulkSaveToPhotos()">📲 Save to Photos</button>':'')
+    +(libIsIOS()?'<button class="btn btn-sm btn-primary" onclick="libShortcutSelected()">⚡ Save (Shortcut)</button>':'')
+    +(libIsPhone()?'<button class="btn btn-sm '+(libIsIOS()?'btn-ghost':'btn-primary')+'" onclick="libBulkSaveToPhotos()">📲 Save to Photos</button>':'')
     +'<button class="btn btn-sm '+(libIsPhone()?'btn-ghost':'btn-primary')+'" onclick="libBulkDownload()">⬇ Download</button>'
     +'<button class="btn btn-sm btn-ghost" onclick="libBulkMove(\'state\')">🔄 Set state</button>'
     +'<button class="btn btn-sm btn-danger" onclick="libBulkDelete()">✕ Delete</button>'
@@ -6183,6 +6268,7 @@ function renderLibraryList(){
     +(LIB_F.model&&LIB_F.model!=='agency'?'<button class="btn btn-ghost btn-sm" onclick="mlOpenAs(LIB_F.model)" title="See the My content page exactly as this model sees it">👁 Model\'s view</button>':'')
     +(LIB_F.category==='phone_dl'?phoneDlBar(mine):'')
     +'<button class="btn btn-ghost btn-sm" onclick="libSelectAllShown()">☑ Select all shown</button>'
+    +(libIsIOS()?'<button class="btn btn-primary btn-sm" onclick="libShortcutShown()" title="Save every photo/video shown here to Photos in one go with the AgencyOS Save shortcut — no tap per batch">⚡ Save all shown (Shortcut)</button>':'')
     +(libIsPhone()?'<button class="btn btn-ghost btn-sm" onclick="libSaveShownToPhotos()" title="Save every photo/video in the current view to this phone\'s photo album">📲 Save all shown to Photos</button>':'')
     +'<button class="btn btn-sm '+(LIB_F.notdl?'btn-primary':'btn-ghost')+'" onclick="dlToggleNotDownloaded()" title="Show only files that haven\'t been downloaded yet (on this computer or on a phone). Tap again to show everything.">⬇ Not downloaded yet'+(LIB_F.notdl?' ✓':'')+'</button>'
     +'<button class="btn btn-ghost btn-sm" onclick="libDownloadShown()" title="Download every file in the current view (model + category + filters)">⬇ Download all shown</button>'
