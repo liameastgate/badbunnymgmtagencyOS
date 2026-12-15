@@ -5452,7 +5452,7 @@ function libDownloadShown(){ libDownloadMany(libFiltered()); }
 // (iOS copies every shared file again, and the tab is at its most fragile then). Each file is
 // also built straight from the downloaded pieces (one copy instead of two), and batches are
 // capped at 150 MB.
-var LIB_PHOTOS_BATCH_BYTES=300*1048576, LIB_PHOTOS_BATCH_MAX=60, LIB_PHOTOS_PARALLEL=4;
+var LIB_PHOTOS_BATCH_BYTES=150*1048576, LIB_PHOTOS_BIG=120*1048576, LIB_PHOTOS_BATCH_MAX=40, LIB_PHOTOS_PARALLEL=4;
 function libIsIOS(){ return /iP(hone|ad|od)/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1); }
 function libIsPhone(){ return libIsIOS()||/Android/i.test(navigator.userAgent); }
 function libMimeOf(it){
@@ -5470,6 +5470,25 @@ function libPhotoBatches(list){
   });
   if(cur.length) out.push(cur);
   return out;
+}
+function libBigFiles(big,opts){
+  opts=opts||{}; if(!big.length) return;
+  var ov=document.getElementById('lib-photos-sheet'); if(ov) ov.remove();
+  ov=document.createElement('div'); ov.id='lib-photos-sheet';
+  ov.style.cssText='position:fixed;left:0;right:0;bottom:0;z-index:10080;max-height:70vh;overflow-y:auto;background:var(--surface,#11131c);border-top:1px solid var(--border,#2a2f45);padding:16px 16px calc(16px + env(safe-area-inset-bottom));box-shadow:0 -10px 30px rgba(0,0,0,.5);';
+  ov.innerHTML='<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;"><b style="font-size:14px;">📲 '+big.length+' large video'+(big.length===1?'':'s')+'</b><button class="btn btn-sm btn-ghost" id="lbf-close">✕</button></div>'
+    +'<div style="font-size:12.5px;color:var(--text2);margin-bottom:10px;">Too big to save in a batch without crashing Safari. Tap <b>▶ Open</b>, then in the player tap <b>Share → Save Video</b>, come back and tap <b>✓ Saved</b>.</div>'
+    +big.map(function(it){ return '<div data-big="'+it.id+'" style="display:flex;gap:8px;align-items:center;padding:8px 0;border-top:1px solid var(--border,#2a2f45);font-size:13px;">'
+      +'<span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">'+escapeHtml(it.title||'video')+' <span style="color:var(--text2);">· '+Math.round((it.size_bytes||0)/1048576)+' MB</span></span>'
+      +'<a class="btn btn-sm btn-primary" target="_blank" rel="noopener" style="opacity:.5;pointer-events:none;">…</a>'
+      +'<button class="btn btn-sm btn-ghost">✓ Saved</button></div>'; }).join('');
+  document.body.appendChild(ov);
+  ov.querySelector('#lbf-close').onclick=function(){ ov.remove(); };
+  big.forEach(function(it){
+    var row=ov.querySelector('[data-big="'+it.id+'"]'), a=row.querySelector('a'), done=row.querySelector('button');
+    libItemUrl(it).then(function(u){ a.href=u; a.textContent='▶ Open'; a.style.opacity=1; a.style.pointerEvents='auto'; }).catch(function(){ a.textContent='⚠ link failed'; });
+    done.onclick=function(){ if(opts.onSaved) opts.onSaved([it.id]); row.style.opacity=.45; done.textContent='✓ Done'; done.disabled=true; };
+  });
 }
 function libSaveToPhone(id){ var it=(STATE.library||[]).find(function(x){return x.id===id;}); if(it) libSaveToPhotos([it]); }
 function libBulkSaveToPhotos(){ var L=STATE.library||[]; libSaveToPhotos(L.filter(function(i){ return LIB_SEL[i.id]; })); }
@@ -5680,6 +5699,12 @@ async function libSaveToPhotos(list,opts){
   if(!list.length){ alert('Nothing to save — only photos and videos can go in the photo album.'); return; }
   if(!libIsIOS()){ return libDownloadMany(list); }          // Android/desktop: downloads land in Gallery / Downloads
   if(!(navigator.canShare&&navigator.share)){ alert('This browser can\'t save to Photos. Open AgencyOS in Safari and try again.'); return; }
+  // 16 Dec: very big videos (over LIB_PHOTOS_BIG) are what crash Safari: holding one in memory and handing it to
+  // the share sheet doubles it. Those skip the batches and open one by one in Safari's own player
+  // (streamed, not held in memory) to save with Share → Save Video.
+  var big=list.filter(function(i){ return (i.size_bytes||0)>LIB_PHOTOS_BIG; });
+  list=list.filter(function(i){ return (i.size_bytes||0)<=LIB_PHOTOS_BIG; });
+  if(!list.length) return libBigFiles(big,opts);
   var batches=libPhotoBatches(list), bi=0, files=null, state={cancelled:false,failed:[],retrying:{}}, pending={}, done=0;
   var ov=document.getElementById('lib-photos-sheet'); if(ov) ov.remove();
   ov=document.createElement('div'); ov.id='lib-photos-sheet';
@@ -5710,7 +5735,7 @@ async function libSaveToPhotos(list,opts){
       +(function(){ var r=Object.keys(state.retrying).length; return r?' · retrying '+r+' file'+(r===1?'':'s')+' until they come through':''; })();
     bar.style.width=Math.round((p.total?p.bytes/p.total:p.n/b.length)*100)+'%';
   }
-  function finish(text){ msg.textContent=text; sub.textContent=''; bar.style.width='100%'; go.textContent='Close'; go.disabled=false; go.onclick=function(){ ov.remove(); }; }
+  function finish(text){ if(big.length) setTimeout(function(){ libBigFiles(big,opts); },1200); msg.textContent=text; sub.textContent=''; bar.style.width='100%'; go.textContent='Close'; go.disabled=false; go.onclick=function(){ ov.remove(); }; }
   async function ready(i){
     go.disabled=true; go.textContent='Preparing…'; files=null; paint(i);
     var got=await start(i).promise;
